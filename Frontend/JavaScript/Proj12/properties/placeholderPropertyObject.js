@@ -3,7 +3,7 @@ const placeholderPropertyObj = {
     priceGBP: 100000,
     roomsM2: [16, 12, 6, 11, 5],
     comment: 'This is the description',
-    image: 'placeholder.jpg'
+    image: 'sun.jpg'
 }
 
 export { placeholderPropertyObj }
