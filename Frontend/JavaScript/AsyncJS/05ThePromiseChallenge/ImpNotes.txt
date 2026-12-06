@@ -1,0 +1,5 @@
+An interchangeable, but slighlty less optimal practice:
+
+image.addEventListener('load', ()=> resolve(img)) can be replaced with image.onload = () => resolve(image)
+
+image.addEventListener('error', ()=> reject('image has not loaded')) can be replaced with image.onerror = () => reject(new Error('image has not loaded'))
