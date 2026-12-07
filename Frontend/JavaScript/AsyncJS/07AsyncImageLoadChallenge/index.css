@@ -1,5 +1,5 @@
 * {
-    maring: 0;
+    margin: 0;
     padding: 0;
     box-sizing: border-box;
 }
@@ -32,4 +32,9 @@ body {
     font-weight: bold;
     background-color: aqua;
     border-radius: 3px;
+}
+
+img {
+    height: 300px;
+    width: 300px;
 }
