@@ -2,10 +2,10 @@ function getImagePromise(url) {
     return new Promise((resolve, reject) => {
         setTimeout(() => {
             const img = new Image()
-            img.src = url
-            img.alt = 'scenic image'
             img.addEventListener('load', () => resolve(img))
             img.addEventListener('error', () => reject(new Error('Failed')))
+            img.src = url
+            img.alt = 'scenic image'
         }, 500)
     })
 }
@@ -29,10 +29,14 @@ async function preloadImages(imageUrlsArr) {
 
         const result = await Promise.all(promises)
         console.log('All images loaded successfuly!')
+        imgContainer.textContent = ""
         uploadContainer.textContent = ""
-        for (let i = 0; i < result.length; i++) {
-            imgContainer.innerHTML += `<img src="${result[i].src}" alt="nice view">`
-        }
+
+        images.forEach((src) => {
+            const img2 = document.createElement('img')
+            img2.src = src
+            imgContainer.appendChild(img2)
+        })
     } catch (err) {
         console.log(err)
     }

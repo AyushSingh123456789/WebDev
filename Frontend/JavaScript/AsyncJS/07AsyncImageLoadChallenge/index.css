@@ -21,9 +21,10 @@ body {
     flex-direction: column;
     justify-content: center;
     align-items: center;
+    gap: 10px;
 }
 
-#submit-btn {
+#submit-imgs {
     width: 150px;
     height: 30px;
     padding: 6px 10px;
@@ -37,4 +38,5 @@ body {
 img {
     height: 300px;
     width: 300px;
+    margin: 10px;
 }
