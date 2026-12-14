@@ -27,3 +27,7 @@ body {
   border-radius: 2px;
   background-color: pink;
 }
+
+#content {
+  white-space: pre-line;
+}
