@@ -4,11 +4,7 @@ const generateButton = document.getElementById("generate-btn");
 displayContainer.style.cssText +=
   "text-align: center; font-size: 50px; font-weight: bold; margin-top: 40px; margin-bottom: 0; color: black";
 
-generateButton.addEventListener("click", () => {
-  getIt();
-});
-
-const getIt = () => {
+generateButton.addEventListener("click", async () => {
   fetch("https://v2.jokeapi.dev/joke/Programming?blacklistFlags=nsfw,racist")
     .then((response) => {
       if (!response.ok) {
@@ -38,4 +34,4 @@ const getIt = () => {
     .finally(() => {
       console.log("HOOORAY!!!");
     });
-};
+});

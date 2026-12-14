@@ -1,14 +1,14 @@
 const displayContainer = document.getElementById("content");
 const generateButton = document.getElementById("generate-btn");
+const copyTextButton = document.getElementById("copy-btn");
+const pastJokesButton = document.getElementById("jokes-history-btn");
+const clearPastJokesButton = document.getElementById("clear-history-btn");
+const jokeCollection = new Array(5);
 
 displayContainer.style.cssText +=
   "text-align: center; font-size: 50px; font-weight: bold; margin-top: 40px; margin-bottom: 0; color: black";
 
-generateButton.addEventListener("click", () => {
-  getIt();
-});
-
-const getIt = async () => {
+generateButton.addEventListener("click", async () => {
   try {
     displayContainer.textContent = "Loading...";
     generateButton.style.display = "none";
@@ -24,6 +24,9 @@ const getIt = async () => {
     // displayContainer.textContent = result.slip.advice;
     if (result.type === "single") {
       const { joke } = result;
+      jokeCollection.push(joke);
+      const data = JSON.stringify(jokeCollection);
+      localStorage.setItem("joke", data);
       displayContainer.textContent = joke;
       generateButton.style.display = "";
     } else {
@@ -33,8 +36,34 @@ const getIt = async () => {
         displayContainer.textContent += `\n${delivery}`;
         generateButton.style.display = "";
       }, 2000);
+      jokeCollection.push(displayContainer.textContent);
+      localStorage.setItem("joke", JSON.stringify(jokeCollection));
     }
   } catch (err) {
     displayContainer.textContent = `Jokes on you buddy, shi* ain't loading. Search this if you care: ${err}`;
   }
-};
+});
+
+copyTextButton.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(displayContainer.textContent);
+    window.alert("Joke copied successfuly!");
+  } catch (err) {
+    window.alert("Joke copying failed, check the console for the cause.");
+    console.log(err);
+  }
+});
+
+pastJokesButton.addEventListener("click", () => {
+  try {
+    const rawData = localStorage.getItem("joke");
+    const parsedData = JSON.parse(rawData);
+    console.log(parsedData);
+  } catch (err) {
+    console.log(err);
+  }
+});
+
+clearPastJokesButton.addEventListener("click", () => {
+  localStorage.clear();
+});

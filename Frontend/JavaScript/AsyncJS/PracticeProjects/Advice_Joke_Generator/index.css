@@ -31,3 +31,36 @@ body {
 #content {
   white-space: pre-line;
 }
+
+#copy-btn {
+  margin-top: 50px;
+  width: 250px;
+  height: 30px;
+  font-size: 20px;
+  font-weight: bold;
+  text-align: center;
+  border-radius: 2px;
+  background-color: pink;
+}
+
+#jokes-history-btn {
+  margin-top: 50px;
+  width: 250px;
+  height: 30px;
+  font-size: 20px;
+  font-weight: bold;
+  text-align: center;
+  border-radius: 2px;
+  background-color: pink;
+}
+
+#clear-history-btn {
+  margin-top: 50px;
+  width: 250px;
+  height: 30px;
+  font-size: 20px;
+  font-weight: bold;
+  text-align: center;
+  border-radius: 2px;
+  background-color: pink;
+}
