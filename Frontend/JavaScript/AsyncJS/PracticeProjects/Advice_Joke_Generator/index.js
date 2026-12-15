@@ -3,7 +3,7 @@ const generateButton = document.getElementById("generate-btn");
 const copyTextButton = document.getElementById("copy-btn");
 const pastJokesButton = document.getElementById("jokes-history-btn");
 const clearPastJokesButton = document.getElementById("clear-history-btn");
-const jokeCollection = new Array(5);
+const jokeCollection = [];
 
 displayContainer.style.cssText +=
   "text-align: center; font-size: 50px; font-weight: bold; margin-top: 40px; margin-bottom: 0; color: black";
@@ -35,8 +35,8 @@ generateButton.addEventListener("click", async () => {
       setTimeout(() => {
         displayContainer.textContent += `\n${delivery}`;
         generateButton.style.display = "";
+        jokeCollection.push(displayContainer.textContent);
       }, 2000);
-      jokeCollection.push(displayContainer.textContent);
       localStorage.setItem("joke", JSON.stringify(jokeCollection));
     }
   } catch (err) {
@@ -58,7 +58,11 @@ pastJokesButton.addEventListener("click", () => {
   try {
     const rawData = localStorage.getItem("joke");
     const parsedData = JSON.parse(rawData);
-    console.log(parsedData);
+    displayContainer.style.fontSize = "15px";
+    displayContainer.textContent = "";
+    for (let i = 0; i < parsedData.length && i < 5; i++) {
+      displayContainer.textContent += parsedData[i] + "\n";
+    }
   } catch (err) {
     console.log(err);
   }

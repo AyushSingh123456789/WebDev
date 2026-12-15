@@ -30,6 +30,7 @@ body {
 
 #content {
   white-space: pre-line;
+  /*Every sentence gets its single line.*/
 }
 
 #copy-btn {
