@@ -1,4 +1,4 @@
-* {
+/** {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
@@ -16,9 +16,9 @@ body {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
+  align-items: flex-start;
+  gap: 20px;
+  padding: 20px;
 }
 
 .profile-card-1,
@@ -26,33 +26,48 @@ body {
 .profile-card-3,
 .profile-card-4,
 .profile-card-5,
-.profile-card-6,
-.profile-card-7,
-.profile-card-8,
-.profile-card-9,
-.profile-card-10,
-.profile-card-11,
-.profile-card-12 {
+.profile-card-6 {
   color: red;
   display: flex;
   flex-direction: column;
   justify-content: flex-start;
   align-items: center;
   text-align: center;
-  width: 200px;
-  padding: 8px;
-  gap: 3px;
+  width: 220px;
+  padding: 15px;
+  gap: 5px;
   border: 2px solid pink;
   background-color: #111;
-  border-radius: 6px;
-  font-size: 13px;
+  border-radius: 8px;
 }
 
 div[id^="pic-"] img {
-  width: 65px;
-  height: 65px;
+  width: 90px;
+  height: 90px;
   border-radius: 50%;
   object-fit: cover;
   border: 2px solid pink;
-  margin-bottom: 3px;
+  margin-bottom: 5px;
 }
+
+div[id^="email-"] {
+  word-break: break-all;
+  max-width: 100%;
+}
+
+.imp-btns {
+  margin-bottom: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  text-align: center;
+}
+
+#new-profile-card {
+  width: 200px;
+  height: 25px;
+  font-size: 18px;
+  font-weight: bold;
+  text-align: center;
+}*/

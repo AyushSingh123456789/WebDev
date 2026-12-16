@@ -1,0 +1,40 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  height: 100%;
+  background-color: black;
+  color: red;
+}
+
+.container {
+  margin-top: 20px;
+  margin-left: 20px;
+  text-align: center;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.container > div {
+  white-space: pre-line;
+}
+
+img {
+  border-radius: 50%;
+  width: 90px;
+  height: 90px;
+}
+
+.footer {
+  margin-top: 280px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  text-align: center;
+}
