@@ -15,6 +15,7 @@ body {
   margin-left: 20px;
   text-align: center;
   display: flex;
+  flex-wrap: wrap; /* allow items to wrap to next line, once the current row is full */
   justify-content: center;
   align-items: flex-start;
   gap: 10px;
@@ -22,6 +23,7 @@ body {
 
 .container > div {
   white-space: pre-line;
+  width: 250px; /* Constraints each card's width(5 X 250px = 1250px + gaps), so exactly 5 fits per row */
 }
 
 img {
@@ -37,4 +39,5 @@ img {
   justify-content: flex-end;
   align-items: center;
   text-align: center;
+  color: red;
 }

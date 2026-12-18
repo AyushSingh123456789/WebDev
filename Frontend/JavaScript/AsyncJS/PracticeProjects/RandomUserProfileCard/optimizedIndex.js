@@ -16,6 +16,21 @@ newProfile.style.height = "30px";
 newProfile.style.textAlign = "Center";
 newProfile.style.fontWeight = "Bold";
 
+const menOnly = document.createElement("button");
+menOnly.style.marginBottom = "10px";
+menOnly.textContent = "Men Only";
+menOnly.style.width = "120px";
+menOnly.style.height = "22px";
+menOnly.style.textAlign = "Center";
+menOnly.style.fontWeight = "Bold";
+
+const womenOnly = document.createElement("button");
+womenOnly.textContent = "Women Only";
+womenOnly.style.width = "122px";
+womenOnly.style.height = "20px";
+womenOnly.style.textAlign = "Center";
+womenOnly.style.fontWeight = "Bold";
+
 const loadCard = async () => {
   try {
     const response = await fetch(
@@ -58,6 +73,8 @@ newProfile.addEventListener("click", async () => {
   try {
     const response = await fetch("https://randomuser.me/api/");
     if (!response.ok) {
+      newDiv.textContent =
+        "Image loading problem, sorry for the inconvenience.";
       throw new Error(`HTTPS Error with status code: ${response.status}`);
     }
     const result = await response.json();
@@ -78,5 +95,36 @@ newProfile.addEventListener("click", async () => {
     console.log(err.message);
   }
 });
+
+menOnly.addEventListener("click", async () => {
+  try {
+    const response = await fetch(
+      "https://randomuser.me/api/?results=5&nat=us,gb,in",
+    );
+    if (!response.ok) {
+      throw new Error(`HTTPS Error with status code: ${response.status}`);
+    }
+    const result = await response.json();
+    result.results.map((value) => {
+      if (value.gender === "male") {
+        const newDiv = document.createElement("div");
+        const img = new Image();
+        img.src = value.picture.large;
+        img.alt = "my picture";
+        newDiv.textContent = `
+          ${value.name.title} ${value.name.first} ${value.name.last}
+          ${value.email}
+          ${value.dob.age}
+          ${value.location.country}
+          `;
+        newDiv.prepend(img);
+        menOnly.appendChild(newDiv);
+      }
+    });
+  } catch (err) {
+    console.log(err.message);
+  }
+});
+footer.appendChild(menOnly);
 
 loadCard();
