@@ -127,4 +127,35 @@ menOnly.addEventListener("click", async () => {
 });
 footer.appendChild(menOnly);
 
+womenOnly.addEventListener("click", async () => {
+  try {
+    const response = await fetch(
+      "https://randomuser.me/api/?results=5&nat=us,gb,in",
+    );
+    if (!response.ok) {
+      throw new Error(`HTTPS Error with status code: ${response.status}`);
+    }
+    const result = await response.json();
+    result.results.map((value) => {
+      if (value.gender === "male") {
+        const newDiv = document.createElement("div");
+        const img = new Image();
+        img.src = value.picture.large;
+        img.alt = "my picture";
+        newDiv.textContent = `
+          ${value.name.title} ${value.name.first} ${value.name.last}
+          ${value.email}
+          ${value.dob.age}
+          ${value.location.country}
+          `;
+        newDiv.prepend(img);
+        womenOnly.appendChild(newDiv);
+      }
+    });
+  } catch (err) {
+    console.log(err.message);
+  }
+});
+footer.appendChild(womenOnly);
+
 loadCard();
