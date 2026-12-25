@@ -1,0 +1,912 @@
+LEARNINGS: index.js -> index2.js
+================================
+
+Note: index.js, index.html, and index.css were intentionally left unchanged.
+index2.js is a drop-in replacement for index.js (the <script> tag in index.html
+still points to index.js; version 2 can be loaded on its own when you want to
+test it).
+
+index.js already used: document.getElementById, addEventListener, async/await,
+fetch, response.ok, response.json, try/catch, JSON.parse, JSON.stringify,
+Array.push, localStorage.getItem/setItem, setTimeout, textContent, style
+properties, template literals, navigator.clipboard.writeText, window.alert,
+and console.log. Those are not explained again below except where index2.js
+uses them in a genuinely new pattern. Everything new is listed point by point.
+
+
+PART 1: NEW CONCEPTS, METHODS, AND PATTERNS IN index2.js
+========================================================
+
+1. Named constants for shared values
+------------------------------------
+Used in index2.js:
+  const STORAGE_KEY = "joke";
+  const API_URL = "https://v2.jokeapi.dev/joke/Programming?...";
+  const DELIVERY_DELAY_MS = 2000;
+  const HISTORY_LIMIT = 5;
+  const DEFAULT_FONT_SIZE = "50px";
+  const HISTORY_FONT_SIZE = "15px";
+
+index.js scattered the storage key "joke", the URL, the 2000 ms delay, the
+magic number 5, and the two font sizes directly inside handlers.
+
+Why this matters:
+- A name explains the purpose of a value. "HISTORY_LIMIT" tells the reader
+  that 5 is not a random loop bound; it is the number of history items shown.
+- One place to change. If the storage key changes, it changes for loading,
+  saving, and clearing together, so they cannot drift out of sync.
+- It prevents bugs caused by duplicated literals. For example, if one place
+  wrote "joke" and another wrote "jokes", save and load would silently use
+  different keys.
+- The code becomes easier to read because the constant names replace
+  unexplained numbers and strings.
+
+
+2. Module-level mutable state that lives across events
+------------------------------------------------------
+Used in index2.js:
+  let deliveryTimer = null;
+  let activeOperation = 0;
+
+index.js declared `const jokeCollection = []` INSIDE the click handler. That
+array was recreated as an empty array on every click, which is a large part
+of why history was lost after a reload and overwritten on the next save.
+
+Concepts:
+- Event handlers run many times, once per interaction. Any value that must
+  survive between clicks or between callbacks has to live outside the handler
+  (module scope, or in a persistent store such as localStorage).
+- `let` is used instead of `const` because these bindings are reassigned:
+  deliveryTimer changes from null to a timer id and back to null, and
+  activeOperation is incremented.
+- These variables are intentionally minimal. The actual jokes are NOT kept
+  in a module-level array; localStorage is the source of truth for jokes.
+  Module state is used only for in-flight work (a pending timer and a
+  request/operation version number).
+
+
+3. Helper functions and separation of responsibilities
+-------------------------------------------------------
+index2.js defines:
+  loadJokes(), saveJokes(jokes), addJokeToHistory(joke), clearJokes(),
+  cancelPendingWork(), resetDisplayAppearance(), setBusy(isBusy)
+
+index.js put all logic directly inside three or four event listeners, so
+storage parsing, UI mutation, and error handling were mixed together.
+
+Concepts:
+- Single responsibility: loadJokes only reads and validates storage; saveJokes
+  only writes storage; resetDisplayAppearance only resets visual state;
+  setBusy only controls the Generate button; cancelPendingWork only cancels
+  pending async work.
+- DRY (Don't Repeat Yourself): every place that reads history calls the same
+  loader, so validation is never forgotten. Every place that restores the
+  Generate button calls setBusy(false), so the UI invariant stays consistent.
+- Encapsulation: a helper hides details such as JSON.parse failure or the
+  timer id. An event handler reads almost like a description of the task.
+- Testability and reasoning: it is much easier to check "what happens if
+  storage contains bad JSON?" when all parsing is in one small function.
+- Early returns: helpers return early for invalid input (for example,
+  `if (!rawData) return [];`) instead of nesting the rest of the code in an
+  else block. This keeps the "happy path" at the outer indentation level.
+
+
+4. Defensive reading of localStorage with loadJokes()
+-----------------------------------------------------
+Used in index2.js:
+  function loadJokes() {
+    try {
+      const rawData = localStorage.getItem(STORAGE_KEY);
+      if (!rawData) return [];
+
+      const parsedData = JSON.parse(rawData);
+      if (!Array.isArray(parsedData)) return [];
+
+      return parsedData.filter((joke) => typeof joke === "string");
+    } catch (err) {
+      console.log("Could not read saved jokes:", err);
+      return [];
+    }
+  }
+
+New methods and concepts here:
+
+a) Guard before parsing: `if (!rawData) return [];`
+   localStorage.getItem returns null when the key does not exist. JSON.parse
+   is not safe to run on null in a way that gives an array: JSON.parse(null)
+   actually returns null, and later code calling .length or .slice on null
+   throws. Returning [] gives callers a consistent type (always an array).
+
+b) `Array.isArray(parsedData)` — NEW METHOD
+   JSON can represent an array, an object, a string, a number, null, or a
+   boolean. If storage contains `{"joke":"x"}` or `"null"` or `"hello"`,
+   JSON.parse succeeds, but the result is not an array. Array.isArray is the
+   reliable way to check for an actual array (typeof [] is "object", so
+   typeof alone is not enough). If it is not an array, we return [].
+
+c) `Array.prototype.filter()` — NEW METHOD
+   `parsedData.filter((joke) => typeof joke === "string")` returns a NEW array
+   containing only entries that are strings. filter does not mutate the
+   original; the callback runs once per element and keeps elements for which
+   it returns true. This protects against corrupted or manually edited
+   storage such as `[1, null, "valid joke", {}]`, which would otherwise show
+   weird content or make string operations behave unexpectedly.
+   This is also a new use of `typeof` (returns a string such as "string",
+   "object", "number"). Note that typeof null is "object", which is another
+   reason value/shape checks must be deliberate.
+
+d) try/catch around reading AND parsing, with a safe fallback
+   localStorage access can throw (for example, storage disabled by privacy
+   settings or a SecurityError), and JSON.parse throws SyntaxError on
+   malformed JSON. Catching inside the helper means a corrupted storage entry
+   can never crash the Show past jokes handler or the next save. Every caller
+   receives an array, even in failure cases. Fail-safe defaults are a core
+   defensive-programming idea: return the empty collection, not undefined.
+
+e) Why this fixes bug 5 at the root
+   The original handler did JSON.parse(rawData) and immediately used
+   parsedData.length. When storage was empty, parsedData was null and .length
+   threw AFTER the screen had been cleared and font shrunk. Now there is a
+   single, validated entry point that always returns an array, and the UI
+   checks jokes.length === 0 to show a friendly message instead of throwing.
+
+
+5. Safer saving with saveJokes() and try/catch around writes
+------------------------------------------------------------
+Used in index2.js:
+  function saveJokes(jokes) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(jokes));
+    } catch (err) {
+      console.log("Could not save joke:", err);
+    }
+  }
+
+Why:
+- localStorage.setItem can throw QuotaExceededError (storage full) or
+  SecurityError (storage blocked). Without a try/catch, that error would
+  escape into the Generate handler and could leave the UI in a broken state.
+- Keeping stringify and setItem in one function means the storage format
+  (a JSON array under STORAGE_KEY) is defined in exactly one place.
+- index.js already used JSON.stringify and localStorage.setItem, but it
+  called them inline in two separate branches with no protection. The new
+  idea is wrapping persistence in a single safe abstraction.
+
+
+6. The read-modify-write persistence pattern in addJokeToHistory()
+-------------------------------------------------------------------
+Used in index2.js:
+  function addJokeToHistory(joke) {
+    const jokes = loadJokes();
+    jokes.push(joke);
+    saveJokes(jokes);
+  }
+
+index.js already used push, JSON.stringify, and setItem, but it pushed into a
+fresh in-memory array and overwrote storage with that array. The pattern here
+is new and is the important part:
+
+  1. Read the CURRENT persisted list from storage (loadJokes).
+  2. Modify that copy in memory (push the new joke).
+  3. Write the whole updated list back (saveJokes).
+
+Why:
+- It fixes bug 2: after a page reload there is no stale empty array in
+  memory; the existing storage array is loaded first, so the new joke is
+  appended to previous history rather than replacing it.
+- It fixes the memory side of bug 7: there is no long-lived array that can
+  disagree with storage. Clearing storage is enough because the next add
+  reads an empty list.
+- It keeps one source of truth: localStorage. The UI never becomes the data
+  store, and a module-level array never goes stale.
+- The function also makes the "save only after the joke is complete" rule
+  easy to apply: call addJokeToHistory(fullJoke) only when fullJoke exists.
+
+Caveat / concept: this read-modify-write is safe in this single-tab app
+because the handler synchronous block does not await between load and save.
+In a larger multi-tab app, concurrent writers could still race, and you would
+need a more advanced strategy (for example, IndexedDB transactions or
+storage-event coordination). It is still the right simple model here.
+
+
+7. localStorage.removeItem() instead of localStorage.clear()
+------------------------------------------------------------
+Used in index2.js (inside clearJokes()):
+  localStorage.removeItem(STORAGE_KEY);
+
+index.js called localStorage.clear().
+
+Why:
+- localStorage is scoped to an origin (scheme + host + port), not to one
+  script or one page. localStorage.clear() deletes EVERY key for that origin,
+  including settings or data from other projects/pages hosted on the same
+  origin (for example, localhost on a shared dev port). That is a destructive
+  side effect unrelated to clearing jokes.
+- removeItem(STORAGE_KEY) removes only the one key this app owns. It is the
+  precise, least-surprising operation.
+- Because index2.js has no surviving in-memory joke array, removing the key
+  truly clears history. The next add starts from loadJokes() -> [] and saves
+  only the new joke, so old jokes cannot return.
+- clearJokes() also wraps removeItem in try/catch, matching the same
+  storage-may-throw defensive approach as load/save. It is a new method
+  (removeItem), used for the first time here because index.js only had clear().
+
+
+8. Timer handle, clearTimeout(), and cancelPendingWork()
+--------------------------------------------------------
+Used in index2.js:
+  let deliveryTimer = null;
+
+  deliveryTimer = setTimeout(() => {
+    deliveryTimer = null;
+    ...
+  }, DELIVERY_DELAY_MS);
+
+  function cancelPendingWork() {
+    activeOperation += 1;
+    if (deliveryTimer !== null) {
+      clearTimeout(deliveryTimer);
+      deliveryTimer = null;
+    }
+  }
+
+index.js called setTimeout, but it discarded the returned timer id and never
+cancelled it. New concepts here:
+
+a) setTimeout returns a timer identifier
+   In browsers it is a positive integer id (in Node it is a Timeout object;
+   the code only tests for null vs non-null, so it works with either). Storing
+   it in deliveryTimer lets us refer to that specific scheduled callback
+   later. index.js could not cancel its callback because it threw the id away.
+
+b) `clearTimeout(deliveryTimer)` — NEW METHOD
+   clearTimeout cancels a pending timeout before its callback runs. The
+   callback will never execute, so it cannot append a punchline, overwrite
+   the screen, push a joke, or write to localStorage after the user has moved
+   on. This is how bug 4 is prevented at the timer level.
+
+c) Resetting to null and checking !== null
+   After the timer fires, or after clearing it, deliveryTimer is set to null.
+   This represents "no pending delivery". The null check makes the intent
+   clear and avoids calling clearTimeout with an old, already-used id.
+   (Calling clearTimeout on an already-fired id is harmless, but keeping the
+   state accurate helps reasoning and avoids stale ids.)
+
+d) Why cancellation is necessary for multiple UI actions
+   A joke is only saved inside the timeout callback after the punchline is
+   built. If the user clicks Show past jokes or Clear during the 2-second
+   delay, index2.js calls cancelPendingWork() first. The pending punchline is
+   discarded instead of appearing over the history view or being saved after
+   a clear. Starting a new operation also cancels leftover pending work.
+   Cancellation also restores the Generate button via setBusy(false) in the
+   history/clear handlers, so cancelling cannot leave the app locked.
+
+
+9. Async operation token (activeOperation) to ignore stale results
+------------------------------------------------------------------
+Used in index2.js:
+  let activeOperation = 0;
+
+  // in cancelPendingWork()
+  activeOperation += 1;
+
+  // in Generate handler
+  cancelPendingWork();
+  const operation = activeOperation;
+
+  // after each await
+  const response = await fetch(API_URL);
+  if (operation !== activeOperation) return;
+
+  const result = await response.json();
+  if (operation !== activeOperation) return;
+
+  // inside the delivery timeout and catch block too
+  if (operation !== activeOperation) return;
+
+New concepts:
+
+a) `+=` compound assignment (also new here; index.js used `+=` only for
+   strings concatenation, but here it increments a number). activeOperation
+   starts at 0 and increases each time pending work is cancelled.
+
+b) Snapshot + version check ("generation token" / "operation id" pattern)
+   Each Generate click captures the current value in a local const. Any
+   later cancellation (Show past jokes, Clear, or another start) increments
+   activeOperation. When an async step resumes after an await or timeout, it
+   compares its snapshot with the current counter. If they differ, that work
+   is stale and must not touch the DOM or storage, so it returns early.
+   This is a guard clause that prevents out-of-order async results.
+
+c) Why both clearTimeout AND activeOperation are needed
+   - clearTimeout cancels the 2-second delivery timer.
+   - It does NOT cancel an in-flight fetch. If the user clicks Show past jokes
+     while "Loading..." is still waiting for the API, the fetch promise will
+     still resolve later. Without a token, the late response would overwrite
+     the history view and possibly write a joke the user did not wait for.
+     The token invalidates that response, so the handler simply stops.
+   - The token also covers the timeout callback as a second layer of safety
+     and covers the error path: if a stale request rejects after the user
+     moved to history, the catch block's token check prevents showing a red
+     error over the history list.
+   This is a standard way to handle race conditions in asynchronous UI code
+   without needing to abort the network request (an AbortController could
+   additionally cancel the request itself, but the token is enough to make
+   the UI and storage correct).
+
+d) Why increment in cancelPendingWork rather than resetting to 0
+   A monotonically increasing counter avoids reuse. Even if an older timer or
+   fetch resolves much later, its old number can never equal the current one.
+
+
+10. Response status in the error message (response.status)
+----------------------------------------------------------
+Used in index2.js:
+  if (!response.ok) {
+    throw new Error(`API request failed with status ${response.status}`);
+  }
+
+index.js had a generic "API isn't loading" message.
+
+Why:
+- response.ok is a boolean (true for HTTP 200-299), but response.status is
+  the numeric HTTP status code (for example, 404, 429, 500). Including it
+  makes debugging much easier: you can tell a rate limit from a server error
+  from a bad URL.
+- The template literal is used to embed that value in the Error message,
+  which the catch block later shows to the user. This is a small new concept
+  (reading response.status) rather than a new method, but it is worth
+  knowing because response has several useful metadata fields (status,
+  statusText) beyond ok/body.
+
+
+11. Runtime validation of API data with typeof and guard clauses
+----------------------------------------------------------------
+Used in index2.js:
+  if (!result || typeof result !== "object") {
+    throw new Error("Unexpected response from the joke API");
+  }
+
+  if (result.type === "single" && typeof result.joke === "string") { ... }
+
+  if (
+    result.type === "twopart" &&
+    typeof result.setup === "string" &&
+    typeof result.delivery === "string"
+  ) { ... }
+
+  throw new Error("Unexpected joke format received");
+
+Concepts:
+- `typeof` (new operator in this code) returns a lowercase type string. It
+  is used to validate fields before putting them into the DOM or saving them.
+  Even though the API usually returns the expected shape, network/API
+  responses are external input and can change, fail, or return an error
+  payload. index.js assumed result.type was either "single" or else "twopart";
+  any other shape would destructure undefined values and show "undefined".
+- `!result || typeof result !== "object"` combines an existence check with a
+  type check. `!result` catches null/undefined (and other falsy values) first.
+  This matters because `typeof null === "object"` in JavaScript; checking
+  `typeof result !== "object"` alone would let null through.
+- Short-circuit evaluation with `||` and `&&` means later conditions are not
+  evaluated when an earlier one already decides the issue. For example,
+  `result.type === "single" && typeof result.joke === "string"` only reads
+  result.joke after confirming result exists and has the expected branch.
+- If neither known shape matches, the code throws a clear error, which the
+  existing catch block converts into a visible error message and restores the
+  Generate button. This is fail-fast validation: reject bad data at the
+  boundary instead of letting it propagate into the UI/storage.
+- The fields are destructured only after validation (`const { setup, delivery }
+  = result;`), so the rest of the code can trust string values.
+
+
+12. `err instanceof Error` in the catch block
+---------------------------------------------
+Used in index2.js:
+  const message =
+    err instanceof Error ? err.message : "Something went wrong";
+
+Concepts:
+- In JavaScript, a catch binding can technically hold any thrown value:
+  an Error object, a string, a number, etc. `err instanceof Error` checks
+  whether the value was constructed from Error (or a subclass such as
+  TypeError, SyntaxError, etc.). If so, it is safe to read err.message.
+  Otherwise the code uses a fallback string, preventing "undefined" from
+  being displayed.
+- This is a type guard. It works together with the ternary conditional
+  operator (`condition ? valueIfTrue : valueIfFalse`), which is also new in
+  this file (index.js did not use a ternary). The ternary keeps the fallback
+  concise and readable in one expression.
+- Note: instanceof checks the prototype chain, so it works for built-in Error
+  subclasses and custom classes extending Error, but not for plain objects
+  like `{ message: "x" }`. In that case the fallback is used, which is still
+  safe. A more permissive check could test `err && typeof err.message ===
+  "string"`, but instanceof Error is the standard guard for caught Errors.
+
+
+13. Managing button state with `disabled` and the ternary in setBusy()
+----------------------------------------------------------------------
+Used in index2.js:
+  function setBusy(isBusy) {
+    generateButton.disabled = isBusy;
+    generateButton.style.display = isBusy ? "none" : "";
+  }
+
+index.js only hid the button with style.display. New concepts:
+
+a) `HTMLButtonElement.disabled` — NEW PROPERTY
+   Setting disabled = true not only prevents mouse clicks but also prevents
+   keyboard activation and removes the button from the tab order/active
+   controls. It is a semantic state, whereas style.display = "none" is purely
+   visual. Setting both means the button cannot be clicked and also is not
+   visible while work is in progress.
+
+b) Ternary expression for UI state
+   `isBusy ? "none" : ""` sets display to "none" when busy and restores it to
+   the empty string (the CSS default, making it visible again) when not busy.
+   Passing a boolean parameter makes all show/hide logic go through one
+   function, so the two properties cannot get out of sync.
+
+c) Restore on EVERY terminal path, not just success
+   setBusy(false) is called:
+     - after a single-part joke is shown and saved,
+     - when the two-part delivery timer finishes,
+     - in the catch block when fetch/parse/validation fails,
+     - in Show past jokes after cancelling pending work,
+     - in Clear past jokes after cancelling pending work.
+   Also, the operation token check happens before UI mutations so a stale
+   callback cannot unexpectedly flip the busy state of a newer operation.
+   This is the systematic fix for bug 1: the button becomes visible again
+   after failure, after cancellation, and after success. The invariant is:
+   "whenever no operation owns the UI, the Generate button must be visible
+   and enabled."
+
+   Note on try/finally: finally is a great tool for restoring state after a
+   single async phase, but here a two-part joke intentionally keeps the
+   button hidden for the 2-second delivery delay, and that delay is not
+   awaited inside the original try/catch. Putting setBusy(false) in finally
+   would show the button too early and allow overlapping generation. Instead,
+   every place that actually ends or replaces the operation calls setBusy
+   explicitly. If you refactor the delay to be awaited inside the try block,
+   then a finally would become a natural fit again.
+
+
+14. Resetting inline styles with resetDisplayAppearance()
+----------------------------------------------------------
+Used in index2.js:
+  function resetDisplayAppearance() {
+    displayContainer.style.color = "black";
+    displayContainer.style.fontSize = DEFAULT_FONT_SIZE;
+  }
+
+It is called at the start of Generate, at the start of Show past jokes,
+in Clear past jokes, and in the catch block (before setting red).
+
+Concepts:
+- DOM styles are persistent state. Setting style.color = "red" or
+  style.fontSize = "15px" in an earlier event handler remains in effect for
+  later events until something explicitly changes it. index.js set red on
+  error and never reset it, and set 15px on history and never restored it.
+- A base/reset function defines the default appearance in one place. That is
+  similar to resetting a view before rendering another screen: every view
+  starts from a known baseline, then applies intentional temporary changes
+  (history font size, error color).
+- In index2.js, the catch block calls resetDisplayAppearance() and then sets
+  color to "red". This resets font size to 50px (so an error after viewing
+  history does not appear tiny) while deliberately applying the error color.
+- Show past jokes resets first, then sets font size to HISTORY_FONT_SIZE only
+  for the history view (including the empty message). Generate resets to
+  black + 50px, so the next joke is never stuck at 15px or red.
+- index.js already wrote style.color and style.fontSize, but it had no reset
+  strategy. The new concept is state normalization around every view change.
+
+
+15. `Array.prototype.slice(-HISTORY_LIMIT)` for the last N items
+---------------------------------------------------------------
+Used in index2.js:
+  jokes.slice(-HISTORY_LIMIT).join("\n\n")
+
+index.js used:
+  for (let i = 0; i < parsedData.length && i < 5; i++) { ... }
+
+New method: slice(start, end)
+- slice returns a new array (a shallow copy), it does not mutate the original
+  jokes array. Indices are zero-based.
+- A negative start index counts from the end: -1 is the last item, -5 is five
+  items before the end. `jokes.slice(-5)` therefore returns the newest five
+  items when items are appended in chronological order (push adds to the end).
+- If the array has fewer than 5 items, slice starts at index 0 and returns
+  the whole array. If it is empty, it returns []. There is no need for a
+  separate `i < length` check to avoid out-of-bounds access.
+- The original loop counted from index 0, so it returned the OLDEST five,
+  not the last five. The loop condition `i < parsedData.length && i < 5`
+  correctly avoided out-of-bounds, but the starting point was wrong for the
+  requirement. slice(-5) expresses "the newest five" directly.
+- The constant HISTORY_LIMIT makes the intent explicit and easy to change.
+
+
+16. `Array.prototype.join("\n\n")` to build display text
+--------------------------------------------------------
+Used in index2.js:
+  displayContainer.textContent = jokes.slice(-HISTORY_LIMIT).join("\n\n");
+
+index.js used a for loop with `displayContainer.textContent += ... + "\n"`.
+
+New method: join(separator)
+- join converts an array of strings into a single string, inserting the
+  separator only BETWEEN elements (no trailing separator after the last one).
+  The original loop added a trailing "\n" after every item, including the
+  last.
+- "\n" is a newline character. index.css sets `white-space: pre-line` on
+  #content, so newlines in textContent are rendered as line breaks. Using
+  "\n\n" puts a blank line between jokes, making multiple history entries
+  easier to read than one tight block. Using "\n" also works if you want
+  them on consecutive lines.
+- join is cleaner and less error-prone than repeated string concatenation:
+  no manual loop index, no off-by-one risk, and the separation logic is one
+  clear call. It also pairs naturally with slice to turn the selected items
+  into the final text in one expression.
+- All elements are guaranteed strings because loadJokes filtered for strings,
+  so join has no surprising coercion of non-string values.
+
+
+17. Early returns to keep control flow simple
+---------------------------------------------
+Used throughout index2.js, for example:
+  if (!rawData) return [];
+  if (operation !== activeOperation) return;
+  if (jokes.length === 0) { ...; return; }
+
+index.js largely nested logic inside if/else branches and let execution fall
+through. New concept/pattern: guard clauses and returning from functions.
+- A guard checks a precondition and exits immediately if it cannot proceed.
+- This flattens the code: after the guard, you can reason knowing the
+  condition is satisfied.
+- In event handlers, `return` simply stops handling the current click and
+  prevents the rest of the handler from running. It is especially useful with
+  async handlers: `if (operation !== activeOperation) return;` stops stale
+  work before any DOM or storage changes.
+- In loadJokes, early returns guarantee that every path returns an array:
+  missing raw data -> [], non-array JSON -> [], filtered array otherwise.
+  This consistency is what lets UI code safely call jokes.length and
+  jokes.slice without its own storage-format checks.
+
+
+18. Building data from source variables, not from the DOM
+----------------------------------------------------------
+Used in index2.js (two-part branch):
+  const { setup, delivery } = result;
+  ...
+  const fullJoke = `${setup}\n${delivery}`;
+  displayContainer.textContent = fullJoke;
+  addJokeToHistory(fullJoke);
+
+index.js did:
+  displayContainer.textContent += `\n${delivery}`;
+  jokeCollection.push(displayContainer.textContent);
+
+Concept: the DOM is a presentation layer, not your data model.
+- In index.js, the saved joke was read back from displayContainer.textContent.
+  If anything else changed that text in between (such as Show past jokes
+  replacing the content), appending the delivery produced history text +
+  delivery, and that corrupted block was then pushed as one "joke".
+- In index2.js, the canonical joke is built from the API variables setup and
+  delivery, which cannot be affected by what is currently on screen. The
+  display text and the saved text are both derived from that canonical
+  string. This is the direct fix for bug 4's historical corruption and a good
+  general rule: keep source data in variables/storage, and render from it;
+  do not parse your own UI to recover data.
+- The two-part joke is also saved only inside the delivery callback, after
+  fullJoke exists. Nothing is written to localStorage at the moment the setup
+  is displayed, so storage never receives an incomplete "joke". This is the
+  timing fix for bug 3: persistence happens at the correct lifecycle point
+  (after the complete value is ready), not before it.
+
+
+PART 2: EVERY MISTAKE, ITS FIX, AND THE APPROACH TO BUILD FOR NEXT TIME
+======================================================================
+
+Mistake 1 — One error locks the app (Generate button never returns)
+--------------------------------------------------------------------
+What index.js did:
+- Hid Generate at the start of the request.
+- Showed it only inside the single-part success branch and inside the
+  two-part timeout callback.
+- On fetch error (response not ok or network failure), the catch only changed
+  the display text; Generate stayed display:none forever.
+
+How index2.js fixes it:
+- setBusy(true/false) manages both `disabled` and `style.display`.
+- setBusy(false) runs after single success, after two-part delivery, in the
+  catch block, when Show past jokes cancels/overrides work, and when Clear
+  cancels work.
+- The operation token ensures an old stale callback cannot interfere with the
+  state belonging to a newer operation.
+
+Approach to build for future projects:
+- Treat UI controls as having a state machine: idle -> loading -> waiting for
+  delayed part -> idle, plus error -> idle. Every transition back to idle must
+  restore controls.
+- Never put the "restore the button" line only in the success path. Ask:
+  "What happens on network error, non-2xx, JSON error, validation error, user
+  cancel, and empty response?" Each path must end cleanly.
+- Use a small helper (setBusy) rather than scattering style changes, so you
+  cannot forget one property or one path.
+- When there is no intentionally delayed UI phase, prefer try/finally to
+  guarantee cleanup. When a phase is intentionally delayed (like the 2-second
+  punchline), make cancellation and delivery both call the same finish/restore
+  function.
+- Manually test: disconnect network, return HTTP 500, click Generate, then
+  verify the button reappears and a second click works without a reload.
+
+
+Mistake 2 — History is overwritten after reload
+-----------------------------------------------
+What index.js did:
+- Created `const jokeCollection = []` inside the click handler on every click.
+- Saved either that one-item array (single joke) or that empty array
+  (two-part branch) to localStorage, replacing whatever history existed.
+
+How index2.js fixes it:
+- Removed the local collection as the source of truth.
+- loadJokes() reads existing history from localStorage first.
+- addJokeToHistory() does read -> push -> save, so every new joke is appended
+  to what is already stored, including after a page reload.
+
+Approach to build for future projects:
+- Decide where persistent state lives before writing code. If data must
+  survive refresh, localStorage (or a backend) is the source of truth; an
+  in-memory variable recreated on each event is not.
+- For append-like operations on storage, always follow read-modify-write:
+  load current data, modify it, then save. Never write a fresh empty list
+  over existing persisted data.
+- Avoid a "format" mismatch: initialize persistent state from storage on
+  startup, or read it fresh on each operation. If you keep an in-memory
+  cache, update it in the same function that writes storage so they cannot
+  diverge.
+- Test with this exact sequence: generate joke A -> reload page -> generate
+  joke B -> show history. Expect A and B, not just B. Also test when storage
+  starts empty.
+
+
+Mistake 3 — Two-part jokes are saved too early / incomplete
+------------------------------------------------------------
+What index.js did:
+- In the two-part branch, scheduled the punchline append and push after
+  2000 ms, but called localStorage.setItem immediately right after scheduling.
+- At that moment the array did not contain the new joke (the push had not run
+  yet), and no save happened after the push. Reloading during or after the
+  delay could lose the joke; the stored value was effectively stale/empty.
+
+How index2.js fixes it:
+- The two-part branch does not write to storage when setup is displayed.
+- When the timeout fires and delivery is ready, it constructs fullJoke, shows
+  it, then calls addJokeToHistory(fullJoke). Saving and pushing happen
+  together at the moment the complete joke exists.
+
+Approach to build for future projects:
+- Define the "complete record" concept before persisting. If a record needs
+  setup + delivery (or multiple async fields), do not save a placeholder and
+  expect a later callback to fill it in. Save once at the completion point.
+- Draw the async timeline explicitly: request -> partial UI -> wait -> final
+  data -> persist. Ask at which step each side effect (DOM update, storage
+  write, history append) belongs.
+- Keep mutation of in-memory/storage data close together and after awaiting
+  the needed values. Avoid a side effect before an awaited/delayed step when
+  it depends on data produced by that step.
+- Test by generating a two-part joke, waiting for punchline, then reloading
+  and showing history. Also reload during the delay to confirm you have a
+  defined behavior (here: unfinished joke is not saved).
+
+
+Mistake 4 — Clicking "Show past jokes" during the delay corrupts history
+------------------------------------------------------------------------
+What index.js did:
+- While the 2-second timer was pending, Show past jokes changed
+  displayContainer.textContent to the history list.
+- The pending callback then ran `displayContainer.textContent += "\n" +
+  delivery`, so the delivery was appended to the history display.
+- The callback then pushed displayContainer.textContent into jokeCollection,
+  treating the whole history + punchline block as one joke.
+- The pending timer was never cancelled, so it still ran after the user moved
+  to a different view.
+
+How index2.js fixes it:
+- Show past jokes and Clear both call cancelPendingWork(), which increments
+  activeOperation and clears deliveryTimer via clearTimeout. The pending
+  callback never runs.
+- Even as a second layer, the callback builds fullJoke from the setup and
+  delivery variables, not from displayContainer.textContent. Even if it did
+  run, it would not read or corrupt the screen's history text.
+- The operation token also invalidates any in-flight fetch, and the history
+  click restores Generate via setBusy(false).
+
+Approach to build for future projects:
+- Whenever you schedule a delayed action (setTimeout, setInterval, debounce,
+  animation frame, subscription), store the handle and define when it must be
+  cancelled: view change, new request, clear/delete, unmount, navigation.
+- Keep a clear rule: a cancelled timer must also restore any UI it "owns"
+  (here, the button) in the cancelling path.
+- Never read your own rendered DOM as the source of truth for data. Build
+  data strings from the raw values (API result, variables, storage), then
+  render those strings. DOM text can be changed by any other handler.
+- For async work that can be invalidated, use a cancellation token or
+  AbortController. In this app, the activeOperation counter is a lightweight
+  token that also protects late fetch responses during "Loading...".
+- Test interactions DURING async waits, not only after them: click history
+  and clear while loading and while the punchline is pending.
+
+
+Mistake 5 — "Show past jokes" with no history breaks the layout
+---------------------------------------------------------------
+What index.js did:
+- In the history handler, blanked displayContainer and shrunk its font before
+  confirming there was any data.
+- JSON.parse(null) returned null, then parsedData.length threw. The catch
+  logged the error but left the screen blank and font at 15px.
+- The font stayed 15px the next time Generate showed a joke.
+
+How index2.js fixes it:
+- loadJokes() returns [] for missing, invalid, or non-array storage and
+  filters out non-string items. It can never return null.
+- The history handler checks `jokes.length === 0` and shows a clear "No past
+  jokes yet." message.
+- resetDisplayAppearance() resets color and font size at the start of every
+  view (Generate, Show past jokes, Clear) and on error, so a later joke is
+  always back at 50px unless the current view is intentionally history
+  (which sets 15px). No view can leave stale 15px styling behind.
+
+Approach to build for future projects:
+- Validate external/persisted data before changing the UI. Separate "load and
+  normalize data" from "render data". Render only after you have a valid,
+  known shape.
+- Make loader functions total: every possible path (missing, corrupt, wrong
+  type, valid) returns the same type, here an array. Then callers can use it
+  without defensive checks scattered everywhere.
+- Avoid partial UI mutation before checks: don't blank the screen or shrink
+  text until you know you have content or a valid empty state.
+- Centralize visual state reset in a render/reset helper. Any temporary style
+  change (history font size, error red) should have a documented reset path.
+- Test empty storage, corrupt JSON in storage, and storage set to "null" or
+  an object, then click Show past jokes, then Generate again and confirm font
+  and color are normal.
+
+
+Mistake 6 — Shows the oldest 5, not the last 5
+-----------------------------------------------
+What index.js did:
+- Looped `for (let i = 0; i < parsedData.length && i < 5; i++)`, starting at
+  the beginning of the array and taking at most five items. Since new jokes
+  are pushed to the end, it displayed the oldest five and hid recent ones once
+  history grew past five.
+
+How index2.js fixes it:
+- Uses `jokes.slice(-HISTORY_LIMIT)`, where HISTORY_LIMIT = 5. Negative slice
+  indexes count from the end, so it returns the newest five (or all items if
+  fewer than five exist) without mutating the stored array.
+- Joins the selected items with join("\n\n") to display them.
+
+Approach to build for future projects:
+- When selecting "latest/recent N", start from the end, not the beginning.
+  In JavaScript, slice(-N) is the idiomatic way to copy the last N items.
+- Write the requirement in the variable name: HISTORY_LIMIT, recentJokes, etc.
+- Verify ordering assumptions: here push adds newest to the end, so "last" =
+  "newest". If new items were prepended with unshift, "newest" would be at the
+  front instead; do not apply slice(-N) blindly without knowing order.
+- Test with at least 6-7 distinct jokes and check the displayed order and
+  count. Also test 0, 1, and exactly 5 items to catch off-by-one bugs.
+- Prefer built-in array methods (slice, join) over hand-written index loops
+  for simple selections; they are less error-prone once their semantics are
+  understood.
+
+
+Mistake 7 — "Clear" doesn't fully clear
+---------------------------------------
+What index.js did:
+- Called localStorage.clear(), which removes every key for the whole origin,
+  not just this app's "joke" key.
+- More importantly, the in-memory jokeCollection could survive in closures or
+  be recreated and saved later, allowing old jokes to return depending on flow.
+  The app had no rule making storage and memory agree.
+- It also did not cancel a pending two-part joke, so a joke could be saved
+  after Clear was clicked.
+
+How index2.js fixes it:
+- clearJokes() calls localStorage.removeItem(STORAGE_KEY), touching only the
+  app's own key and leaving other origin data intact.
+- There is no persistent in-memory joke array. addJokeToHistory always reads
+  fresh from storage, so after removeItem the next add starts at [] and old
+  jokes cannot come back.
+- Clear cancels pending work first (clearTimeout + operation token increment),
+  so a pending punchline/request cannot write a joke after the clear.
+- Clear restores the Generate button and resets appearance.
+
+Approach to build for future projects:
+- Use the most specific storage operation: removeItem(key) for one key,
+  clear() only when you truly own and intend to wipe the entire origin.
+- Keep one source of truth. If storage is the source of truth, either read
+  fresh on each operation (as done here) or update your cache in the exact
+  same function that writes storage; never let multiple copies drift.
+- Deletion features must cancel in-flight work that could resurrect deleted
+  data (timers, pending fetches, retry queues). Clear local state AND external
+  state AND pending side effects.
+- Test: add jokes -> clear -> reload -> show history (expect empty); clear ->
+  generate new joke -> show history (expect only the new one); start a
+  two-part joke -> clear before delivery -> wait 2+ seconds (expect nothing
+  saved and button usable). Also put another key in localStorage manually and
+  confirm clear does not delete it.
+
+
+Mistake 8 — Red error text never resets
+---------------------------------------
+What index.js did:
+- On fetch error set displayContainer.style.color = "Red" (uppercase) and
+  never changed it back. Every later joke and history list stayed red until
+  page reload.
+
+How index2.js fixes it:
+- resetDisplayAppearance() sets color back to "black" and fontSize back to
+  50px. It runs at the start of Generate, at the start of Show past jokes,
+  in Clear, and in the catch block before applying red. Therefore:
+    - after an error, the next Generate starts black;
+    - after an error, Show past jokes is black;
+    - after history, the next Generate is black and 50px;
+    - an error that occurs after history is red at 50px, not tiny red.
+- Error color is applied deliberately after resetting, so red is a temporary
+  state of the error view rather than a permanent leak.
+
+Approach to build for future projects:
+- Any temporary style/class change must have an owner and a reset. Define a
+  base appearance or CSS class (for example, an error class) and a reset
+  helper; avoid scattering raw inline style mutations across handlers.
+- Think of UI as views: loading view, joke view, history view, error view.
+  Each render starts from a clean baseline and applies the styles that view
+  needs. That makes "red stays forever" and "15px stays forever" impossible
+  by construction.
+- Do not rely on the user reloading to fix stale UI; reload is not a state
+  transition your code controls.
+- Test state transitions: error -> Generate; error -> history; history ->
+  Generate; error -> history -> Generate. Check color and font size in each.
+
+
+PART 3: REUSABLE CHECKLIST FOR FUTURE PROJECTS
+==============================================
+
+Before coding:
+- [ ] List every persistent value and choose one source of truth (localStorage,
+      server, module state only for in-flight/temporary UI work).
+- [ ] Define the storage key and format; name keys with constants.
+- [ ] List all UI states (idle, loading, waiting, showing joke, history,
+      error) and what controls/styles each state should have.
+
+While coding:
+- [ ] Wrap every localStorage read/write in try/catch and validate parsed
+      shapes (Array.isArray, typeof, fallback empty arrays).
+- [ ] For append/update, use read-modify-write; for delete, use removeItem on
+      the specific key.
+- [ ] Save only complete records after all async values are available.
+- [ ] Capture setTimeout/setInterval handles and clear them when leaving the
+      view, starting new work, or deleting data.
+- [ ] Use an operation token or AbortController to ignore stale async results.
+- [ ] Restore button/control state on every terminal path (success, failure,
+      cancellation, validation error, late stale callback).
+- [ ] Build saved/displayed data from variables, never by rereading your own
+      DOM text.
+- [ ] Reset transient styles (color, font size) at the start of each view;
+      centralize the reset in a helper.
+- [ ] Use slice(-N) for last N and join(separator) for display strings, and
+      guard empty arrays before rendering.
+
+While testing (in addition to the happy path):
+- [ ] Network failure / HTTP error -> Generate comes back and works again.
+- [ ] Reload after adding a joke -> old history remains, new joke appends.
+- [ ] Two-part joke -> wait for punchline -> reload -> full joke in history.
+- [ ] Click Show past jokes during Loading and during the 2-second delay.
+- [ ] Click Clear during Loading and during the 2-second delay, wait, then
+      generate/add a new joke and confirm no old joke returns.
+- [ ] Show past jokes with empty, corrupt, non-array, and valid storage.
+- [ ] Add more than 5 jokes; confirm the newest 5 are displayed.
+- [ ] Force an error, then generate a new joke and open history; confirm black
+      text and correct font size.
+- [ ] Verify Clear leaves unrelated localStorage keys from other apps on the
+      same origin untouched.
