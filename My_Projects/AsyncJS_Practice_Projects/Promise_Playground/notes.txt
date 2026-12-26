@@ -1,0 +1,128 @@
+Promise Playground — Mistakes & Lessons Learned
+================================================
+
+1. Wrong <script> type attribute ("modules" vs "module")
+---------------------------------------------------------
+Mistake: <script src="index.js" type="modules"></script>
+Why it broke: The valid value is type="module" (singular). With an unknown
+type, the browser treats the script as a data block and never executes it,
+so nothing appeared in the console at all.
+Lesson: If a script is completely silent, verify the HTML wiring first.
+Check the Console AND Network tabs for loading/execution errors.
+
+2. Stray comma inside the <script> tag
+--------------------------------------
+Mistake: <script src="index.js" , type="module"></script>
+Why it broke: HTML parsed the comma as a bogus attribute name. Browsers
+ignored it, but it is invalid markup and a sign of careless editing.
+Lesson: Keep attribute lists clean; validate the tag when something
+unexpected happens.
+
+3. Using type="module" without needing it (and file:// CORS gotcha)
+------------------------------------------------------------------
+Mistake: Loaded a plain script as a module even though there were no
+import/export statements, and opened the page directly (file://).
+Why it broke: Module scripts are subject to CORS; opening via file://
+causes the browser to block the script entirely.
+Lesson: Use a plain <script src="index.js" defer></script> unless you
+actually need modules. If you use modules, serve the page over HTTP
+(e.g. a local server). A favicon.ico 404 is unrelated noise.
+
+4. Returning the Promise from inside setTimeout
+-----------------------------------------------
+Mistake:
+  function getData(...) {
+    setTimeout(() => {
+      return new Promise((resolve, reject) => { ... });
+    }, delay);
+  }
+Why it broke: A setTimeout callback's return value is discarded — it goes
+back to the timer, not to the caller. getData itself had no return
+statement, so it returned undefined immediately. promise1/2/3 were all
+undefined. Promise.all treats non-Promise values as already fulfilled,
+which is why it logged [undefined, undefined, undefined].
+Lesson: The Promise must be created and RETURNED by getData itself. The
+timer belongs INSIDE the Promise executor:
+  return new Promise((resolve, reject) => {
+    setTimeout(() => { /* call resolve/reject here */ }, delay);
+  });
+
+5. Misunderstanding what the executor returns
+---------------------------------------------
+Mistake: Thinking the Promise executor (the function passed to `new
+Promise`) needs a `return` statement for its result.
+Why it broke: The executor's return value is ignored. It only communicates
+outcome by calling resolve(value) or reject(reason). (Thrown errors
+inside the executor also reject automatically.)
+Lesson: One return (returning the Promise from getData); resolve/reject
+are calls, not returns.
+
+6. resolve/reject ordering: first settlement wins
+-------------------------------------------------
+Mistake: Called resolve("yes") first and then conditionally reject("No")
+afterwards in the same executor.
+Why it broke: A Promise settles exactly once. After resolve() runs, a
+later reject() is silently ignored.
+Lesson: Use if/else so exactly one of resolve/reject runs. Handle the
+failure case first if that reads more clearly.
+
+7. Passing a truthy non-boolean to a flag parameter
+---------------------------------------------------
+Mistake: getData(0, 2000, 5) — passing 5 for shouldFail.
+Why it broke: `if (shouldFail)` checks truthiness; 5 is truthy, so the
+call immediately took the failure path (reject ran synchronously, before
+any delay). This is also why the try block exited before Promise.all.
+Lesson: Pass booleans explicitly (true/false) for flag parameters.
+Be deliberate about the intended success/failure test cases.
+
+8. Rejecting with a string, then reading err.message
+----------------------------------------------------
+Mistake: reject("No") followed by console.log(err.message) in catch.
+Why it broke: "No" is a plain string and has no .message property, so
+`err.message` was undefined. That's why a single undefined was logged
+once the reject path ran.
+Lesson: Reject with Error objects: reject(new Error("No")). Then
+err.message is meaningful. If you reject with a custom value, inspect
+it appropriately in catch. Always check what type the rejection reason
+actually is.
+
+9. Misunderstanding await + rejection flow in try/catch
+-------------------------------------------------------
+Mistake: Expected Promise.all to still run even though an earlier await
+rejected.
+Why it broke: Once `await getData(...)` rejects, control jumps straight
+to catch; the rest of the try block never executes. Also, awaiting each
+promise one by one before Promise.all means they were already settled
+values by the time Promise.all saw them.
+Lesson: Create promises first, then await Promise.all([p1, p2, p3]) to
+run them concurrently. An await rejection short-circuits the try block.
+
+10. Assuming "nothing logged" always means logic bug
+----------------------------------------------------
+Mistake: Debugging JS logic while the browser wasn't even running the
+file.
+Why it broke: An HTML attribute typo prevented execution entirely.
+Lesson: Debug from the outside in:
+  1) Is the file requested? (Network tab, status 200)
+  2) Did it execute / any load errors? (Console)
+  3) Only then debug JS logic.
+  Ignore unrelated noise like "Cannot GET /favicon.ico".
+
+11. Forgot that Promise.all accepts plain values
+------------------------------------------------
+Mistake: Expecting Promise.all to fail or behave oddly when given
+undefined values.
+Why it broke: Promise.all wraps non-Promise items with Promise.resolve,
+so [undefined, undefined, undefined] fulfills as-is.
+Lesson: If Promise.all logs weird values, verify each element is actually
+a Promise (and the Promise you intended), not undefined or a raw value.
+
+12. Leftover unused parameters after simplifying code
+-----------------------------------------------------
+Mistake: After removing setTimeout temporarily, the `delay` parameter
+remained unused (and `id` was never used at all).
+Why it mattered: Easy to lose track of which arguments still affect
+behavior, which can cause confusion while testing.
+Lesson: When temporarily stripping code for debugging, keep track of
+what still works vs. what is stubbed out, and restore/remove pieces
+intentionally.

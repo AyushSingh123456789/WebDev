@@ -1,20 +1,25 @@
 function getData(id, delay, shouldFail) {
   return new Promise((resolve, reject) => {
-    if (!shouldFail) {
-      resolve("Operation successful");
-    } else {
-      reject("Operation failed");
-    }
+    setTimeout(() => {
+      if (shouldFail) {
+        reject("No");
+      } else {
+        resolve("yes");
+      }
+    }, 1000);
   });
 }
 
-try {
-  const response1 = await getData(0, 100, true);
-  const response2 = await getData(1, 0, false);
-  const response3 = await getData(2, 1000, false);
-  const responses = [response1, response2, response3];
-  const result = await Promise.all(responses);
-  console.log(result);
-} catch (err) {
-  console.log(err.message);
+async function loadData() {
+  try {
+    const promise1 = getData(0, 2000, 0);
+    const promise2 = getData(1, 2500, 0);
+    const promise3 = getData(2, 3000, 0);
+    const promises = [promise1, promise2, promise3];
+    const result = await Promise.all(promises);
+    console.log(result);
+  } catch (err) {
+    console.log(err);
+  }
 }
+loadData();
