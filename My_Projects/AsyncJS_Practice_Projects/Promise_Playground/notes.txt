@@ -125,56 +125,94 @@ Why it mattered: Easy to lose track of which arguments still affect
 behavior, which can cause confusion while testing.
 Lesson: When temporarily stripping code for debugging, keep track of
 what still works vs. what is stubbed out, and restore/remove pieces
-intentionally.
+intentionally. (In the current getData, all three parameters are active:
+`id` is used in the resolved/rejected message, `delay` in setTimeout, and
+`shouldFail` chooses resolve vs reject.)
 
-13. Console log order: before, after, inside
----------------------------------------------
-Observed order in this project:
+13. Console log order and timing: sequential chaining vs concurrency
+--------------------------------------------------------------------
+Current active code in index.js uses sequential Promise chaining, with all
+three calls succeeding (shouldFail = false):
+  getData(0, 2000, false)
+    .then((result) => { console.log(result); return getData(1, 2500, false); })
+    .then((result) => { console.log(result); return getData(2, 3000, false); })
+    .then((result) => { console.log(result); })
+    .catch((err) => { console.log(err); })
+    .finally(() => { console.log("after"); });
+
+Expected order:
   1) before
-  2) after
-  3) inside   (from the first timer firing, ~1s later)
-  4) No       (catch logs err.message after Promise.all rejects)
-  5) inside   (from the second timer)
-  6) inside   (from the third timer)
+  2) inside       (first timer fires after ~2s)
+  3) Yes for id: 0
+  4) inside       (second timer fires after ~2.5s more, ~4.5s total)
+  5) Yes for id: 1
+  6) inside       (third timer fires after ~3s more, ~7.5s total)
+  7) Yes for id: 2
+  8) after        (finally runs after the chain fulfills; catch is skipped)
 
 Why it works this way:
 - JavaScript is single-threaded: the call stack runs all synchronous code
   to completion before any queued async callback can run.
-- Top-level lines execute synchronously in order:
-  console.log("before") -> defines getData/loadData -> console.log("after")
-  -> calls loadData(). So "before" and "after" are always logged
-  immediately, before any timer has a chance to fire.
+- Top-level lines execute synchronously in order: console.log("before")
+  -> defines getData -> starts the getData(0, ...) chain. getData creates a
+  Promise and schedules its setTimeout timer; the .then/.catch/.finally
+  handlers are registered on that pending promise. The script then finishes,
+  so "before" is always logged immediately, before any timer can fire.
+- "inside" lives inside the setTimeout callback. setTimeout does not run
+  the callback immediately; it queues it as a macrotask to run after the
+  delay (2000 ms for the first call) once the call stack is empty.
+- Promise reactions (what happens after resolve/reject, including .then /
+  .catch / .finally callbacks) are microtasks. Microtasks run right after
+  the current macrotask finishes, before the next macrotask.
+- Here, the first timer callback logs "inside", then calls
+  resolve("Yes for id: 0"). Its .then handler runs as a microtask, logs
+  "Yes for id: 0", and returns a new getData(1, 2500, false) promise.
+  Because that second getData call happens inside .then, its timer is only
+  scheduled after the first promise settles. That is why chaining is
+  sequential/serial: the second "inside" appears ~2.5s after the first
+  result, not ~2.5s after the script starts.
+- The pattern repeats for id 1 and id 2. When the third .then logs
+  "Yes for id: 2", the chain fulfills and .finally logs "after". If any
+  shouldFail were true, reject(new Error(...)) would skip the remaining
+  success .then handlers, run .catch with the Error object, and still run
+  .finally.
+
+Commented-out concurrent versions (loadData/await Promise.all and
+Promise.all(...).then().catch().finally()):
+- All getData(...) promises are created up front, so all timers start
+  together. With the first call failing at ~2s, Promise.all rejects at
+  ~2s; its catch handler runs as a microtask right after that timer
+  callback and logs the error message ("No for id: 0").
+- Promise.all rejecting early does not cancel the other timers; they still
+  fire and log "inside" at ~2.5s and ~3s. Their fulfilled values are ignored
+  because Promise.all already rejected, and the success branch never logs
+  the result array.
+- In the commented concurrent .catch().finally() chain, .finally("after")
+  runs immediately after .catch, before the remaining timers fire. In the
+  commented loadData() version, the top-level console.log("after") runs
+  immediately before loadData() is called (and before any timer). Observed
+  order for that loadData() version with a failing first call:
+  before, after, inside (~2s), No for id: 0 (~2s), inside (~2.5s),
+  inside (~3s).
 - loadData() is async, but calling it does not run it asynchronously. Its
   body starts running synchronously until the first await. Inside it,
   getData() creates each Promise (and schedules its setTimeout timer)
-  synchronously; resolve/reject only happen later inside the timer
-  callbacks. Then `await Promise.all(promises)` pauses loadData and returns
-  a pending Promise to the caller. Since the top-level code does not await
-  loadData(), the script finishes; "after" has already been logged.
-- "inside" lives inside the setTimeout callback. setTimeout does not run
-  the callback immediately; it queues it as a macrotask to run after the
-  delay (1000 ms hard-coded here). The event loop picks it up only after
-  the synchronous script has finished and the call stack is empty.
-- Promise reactions (what happens after resolve/reject, including the
-  continuation of an awaited async function) are microtasks. Microtasks
-  run right after the current macrotask finishes, before the next
-  macrotask.
-- Here, the first timer's callback logs "inside", then calls
-  reject(new Error("No")). That rejection settles Promise.all; its catch
-  handler runs as a microtask immediately after that timer callback, so
-  "No" is logged before the next timer callback. The remaining two timers
-  still fire and log "inside"; Promise.all already rejected, so their
-  "yes" values are ignored and the success branch never logs the result.
+  synchronously; resolve/reject happen later in the timer callbacks. Then
+  `await Promise.all(promises)` pauses loadData and returns a pending
+  Promise to the caller. Since the top-level code does not await loadData(),
+  the script finishes; "after" has already been logged.
+- If all calls succeed, all timers still start together; Promise.all
+  fulfills after the slowest (~3s), then .then/.await logs the array of
+  values in input order.
 
 Lesson: Synchronous code always runs first; setTimeout callbacks
-(macrotasks) run later, after the delay; Promise continuations (microtasks)
-run between macrotasks. `await` only pauses the async function it is in —
-it does not block the rest of the script. Also, Promise.all rejecting
-early does not cancel the other timers; they still execute their callbacks.
-(Note: in the current code all three timers use the hard-coded 1000 ms, so
-the delay arguments 2000/2500/3000 are unused; with working delays the
-order is the same, just spread out: before, after, then inside at ~2s,
-No right after, then inside at ~2.5s and ~3s.)
+(macrotasks) run later, after their delay; Promise continuations
+(microtasks) run between macrotasks. `await` only pauses the async function
+it is in — it does not block the rest of the script. Sequential chaining
+schedules each next operation only after the previous promise settles,
+while concurrent Promise.all starts all promises/timers up front. Also,
+Promise.all rejecting early does not cancel the other timers; they still
+execute their callbacks.
 
 Promise concurrency:
 
