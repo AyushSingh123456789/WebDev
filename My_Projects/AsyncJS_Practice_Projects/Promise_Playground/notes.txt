@@ -129,53 +129,83 @@ intentionally. (In the current getData, all three parameters are active:
 `id` is used in the resolved/rejected message, `delay` in setTimeout, and
 `shouldFail` chooses resolve vs reject.)
 
-13. Console log order and timing: sequential chaining vs concurrency
+13. Console log order and timing: async/await vs chaining vs concurrency
 --------------------------------------------------------------------
-Current active code in index.js uses sequential Promise chaining, with all
-three calls succeeding (shouldFail = false):
+Current active code in index.js is the async/await sequential version
+(`run()`), where the second call is awaited and fails (`shouldFail = true`):
+  async function run() {
+    try {
+      const first = await getData(0, 2000, false);
+      console.log(first);
+      const second = await getData(1, 2500, true);
+      console.log(second);
+      const third = await getData(2, 3000, false);
+      console.log(third);
+    } catch (err) {
+      console.log(err);
+    } finally {
+      console.log("after");
+    }
+  }
+  run();
+
+Expected order for this active code:
+  1) before
+  2) inside                 (first timer fires at ~2s)
+  3) Yes for id: 0
+  4) inside                 (id 1 timer fires at ~4.5s total)
+  5) Error: No for id: 1    (logged by catch as the Error object, with stack)
+  6) after                  (finally runs right after catch)
+Total time is ~4.5s (2s + 2.5s). The third call is never created, and
+nothing is logged for id 2. There is no unhandled rejection.
+
+Why it works this way:
+- JavaScript is single-threaded: all synchronous top-level code runs to
+  completion before any queued async callback runs. `before` is printed
+  first, then `run()` starts executing synchronously up to its first
+  `await`: getData(0, 2000, false) creates a Promise and schedules its
+  timer, and `await` pauses run() (returning a pending Promise to the
+  top level, which does not await it).
+- "inside" lives inside the setTimeout callback. setTimeout queues it as
+  a macrotask to run after its delay (~2s) once the call stack is empty.
+- Promise continuations (`await` resumptions, .then/.catch/.finally
+  callbacks) are microtasks. They run right after the current macrotask
+  finishes, before the next macrotask. So the first timer logs "inside",
+  resolves "Yes for id: 0", and run() resumes as a microtask and logs it.
+- In that same microtask continuation, `const second = await getData(1,
+  2500, true)` creates a Promise and starts its 2.5s timer, then `await`
+  pauses run() again. The second timer is scheduled only after the first
+  promise settled (~2s), which is why chaining is sequential/serial: the
+  second "inside" appears ~2.5s after the first result (~4.5s total).
+- At ~4.5s, id 1 logs "inside" and rejects with new Error("No for id: 1").
+  Because `second` is awaited inside the try block, control jumps straight
+  to catch; the rest of the try block never executes, so `third` is never
+  created and `console.log(second)` never runs. catch logs the Error object
+  itself (`console.log(err)`), not just `err.message`.
+- After catch finishes, finally runs immediately and logs "after". The
+  script is done at this point.
+- If `second` were not awaited (just created and logged), its rejection
+  would instead become an unhandled rejection and catch would not see it;
+  run() would continue synchronously to create and await `third`. Awaiting
+  `second` is what routes its rejection into catch and stops `third` from
+  ever being created. That is the difference between awaiting a Promise
+  and merely creating/logging it.
+
+Commented-out sequential .then chain (all three calls succeeding):
   getData(0, 2000, false)
     .then((result) => { console.log(result); return getData(1, 2500, false); })
     .then((result) => { console.log(result); return getData(2, 3000, false); })
     .then((result) => { console.log(result); })
     .catch((err) => { console.log(err); })
     .finally(() => { console.log("after"); });
-
 Expected order:
-  1) before
-  2) inside       (first timer fires after ~2s)
-  3) Yes for id: 0
-  4) inside       (second timer fires after ~2.5s more, ~4.5s total)
-  5) Yes for id: 1
-  6) inside       (third timer fires after ~3s more, ~7.5s total)
-  7) Yes for id: 2
-  8) after        (finally runs after the chain fulfills; catch is skipped)
-
-Why it works this way:
-- JavaScript is single-threaded: the call stack runs all synchronous code
-  to completion before any queued async callback can run.
-- Top-level lines execute synchronously in order: console.log("before")
-  -> defines getData -> starts the getData(0, ...) chain. getData creates a
-  Promise and schedules its setTimeout timer; the .then/.catch/.finally
-  handlers are registered on that pending promise. The script then finishes,
-  so "before" is always logged immediately, before any timer can fire.
-- "inside" lives inside the setTimeout callback. setTimeout does not run
-  the callback immediately; it queues it as a macrotask to run after the
-  delay (2000 ms for the first call) once the call stack is empty.
-- Promise reactions (what happens after resolve/reject, including .then /
-  .catch / .finally callbacks) are microtasks. Microtasks run right after
-  the current macrotask finishes, before the next macrotask.
-- Here, the first timer callback logs "inside", then calls
-  resolve("Yes for id: 0"). Its .then handler runs as a microtask, logs
-  "Yes for id: 0", and returns a new getData(1, 2500, false) promise.
-  Because that second getData call happens inside .then, its timer is only
-  scheduled after the first promise settles. That is why chaining is
-  sequential/serial: the second "inside" appears ~2.5s after the first
-  result, not ~2.5s after the script starts.
-- The pattern repeats for id 1 and id 2. When the third .then logs
-  "Yes for id: 2", the chain fulfills and .finally logs "after". If any
-  shouldFail were true, reject(new Error(...)) would skip the remaining
-  success .then handlers, run .catch with the Error object, and still run
-  .finally.
+  before -> inside -> Yes for id: 0 -> inside -> Yes for id: 1 ->
+  inside -> Yes for id: 2 -> after
+Each getData call happens inside .then only after the previous promise
+settles, so the next timer is scheduled then: that is sequential/serial
+chaining (~7.5s total). If any shouldFail were true, reject(new Error(...))
+would skip the remaining success .then handlers, run .catch with the
+Error object, and still run .finally.
 
 Commented-out concurrent versions (loadData/await Promise.all and
 Promise.all(...).then().catch().finally()):
@@ -232,3 +262,48 @@ Promise.race()
     Settles when any of the promises settles. In other words, fulfills when any of the promises fulfills; rejects when any of the promises rejects.
 
 All these methods take an iterable of promises (thenables, to be exact) and return a new promise. They all support subclassing, which means they can be called on subclasses of Promise, and the result will be a promise of the subclass type. To do so, the subclass's constructor must implement the same signature as the Promise() constructor — accepting a single executor function that can be called with the resolve and reject callbacks as parameters. The subclass must also have a resolve static method that can be called like Promise.resolve() to resolve values to promises.
+
+
+## Order Test:
+
+console.log("1");
+
+setTimeout(() => {
+  console.log("2");
+  Promise.resolve().then(() => console.log("3"));
+}, 0);
+
+setTimeout(() => console.log("4"), 0);
+
+Promise.resolve()
+  .then(() => console.log("5"))
+  .then(() => console.log("6"));
+
+console.log("7");
+
+
+# Result:
+
+Very close: 1, 7, 5, 6 are right, and so is 2 before 4. Only 3 is misplaced. The order is 1, 7, 5, 6, 2, 3, 4.
+
+3 can't run first because it doesn't exist in the queue yet. Its .then is inside the first timer callback, so it only gets queued when that callback runs, right after 2 is logged.
+
+Step	Printed	Microtasks waiting	Macrotasks waiting
+Synchronous code	1, 7	5	timer A (logs 2), timer B (logs 4)
+Run microtask	5	6 (queued when 5 finishes)	A, B
+Run microtask	6	empty	A, B
+Run timer A	2	3 (queued now)	B
+Run microtask	3	empty	B
+Run timer B	4	empty	empty
+
+Two things to remember:
+
+All microtasks, including newly added ones, run before the next macrotask. That's why 6 beats 2, and 3 beats 4.
+A callback's contents are queued only when the callback runs.
+
+
+Imp note: forgetting return in .then raises no error. The next step gets undefined and doesn't wait. That silence is what makes this bug hard to spot.
+
+Imp Note: When we do getData(1,2500,true) instead of return getData(1,2500,true) inside the .then() block:
+
+The promise for id 1 is created and its timer runs, but because it's never returned, the chain neither waits for it nor receives its value. That's why undefined appears immediately, and Yes for id: 1 never does.

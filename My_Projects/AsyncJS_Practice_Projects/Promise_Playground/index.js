@@ -12,6 +12,10 @@ function getData(id, delay, shouldFail) {
   });
 }
 
+// (Concurrent Promise Composition/ Parallel Asynchronous Execution)
+
+// Concurrent Promise Composition with async/await:
+
 // async function loadData() {
 //   try {
 //     const promise1 = getData(0, 2000, true);
@@ -30,7 +34,7 @@ function getData(id, delay, shouldFail) {
 // console.log("after");
 // loadData();
 
-// Concurrent Promise Composition/ Parallel Asynchronous Execution:
+// Concurrent Promise Composition with .then:
 
 // const promises = [
 //   getData(0, 2000, true),
@@ -49,14 +53,18 @@ function getData(id, delay, shouldFail) {
 //     console.log("after");
 //   });
 
-// Sequential Promise Chaining/ Serial Asynchronous Execution/ Sequential Async Composition:
+// (Sequential Promise Chaining/ Serial Asynchronous Execution/ Sequential Async Composition)
+
+// Sequential Promise Chaining with .then:
 
 getData(0, 2000, false)
   .then((result) => {
     console.log(result);
-    return getData(1, 2500, false);
+    getData(1, 2500, false);
+    // return getData(1, 2500, false);
   })
   .then((result) => {
+    // throw new Error("wow")
     console.log(result);
     return getData(2, 3000, false);
   })
@@ -69,3 +77,25 @@ getData(0, 2000, false)
   .finally(() => {
     console.log("after");
   });
+
+// Sequential Promise Chaining with async/await method:
+
+// async function run() {
+//   try {
+//     const first = await getData(0, 2000, false);
+//     console.log(first);
+//     const second = await getData(1, 2500, true);
+//     console.log(second);
+//     const third = await getData(2, 3000, false);
+//     console.log(third);
+//     // const result = await Promise.all([first, second, third]) // only necessary when await not used above, that'll also result in pending promises logged in.
+//   } catch (err) {
+//     console.log(err);
+//   } finally {
+//     console.log("after");
+//   }
+// }
+// run();
+
+// End note: With delay 0:
+//Delay 0 gives the same order as longer delays. Each timer callback logs 'inside' and resolves its promise. The .then handler then runs as a microtask, logs the result and starts the next call.
