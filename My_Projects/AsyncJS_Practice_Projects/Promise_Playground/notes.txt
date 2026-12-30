@@ -307,3 +307,16 @@ Imp note: forgetting return in .then raises no error. The next step gets undefin
 Imp Note: When we do getData(1,2500,true) instead of return getData(1,2500,true) inside the .then() block:
 
 The promise for id 1 is created and its timer runs, but because it's never returned, the chain neither waits for it nor receives its value. That's why undefined appears immediately, and Yes for id: 1 never does.
+
+
+Imp Note:
+
+const promise1 = getData(0, 2000, true);
+const promise2 = getData(1, 2500, false);
+const promise3 = getData(2, 3000, false);
+const promises = [promise1, promise2, promise3];
+const result = Promise.all(promises);
+
+The above lines of code is equivalent to:
+
+const result = Promise.all([getData(0,2000,true), getData(1,2500,false), getData(2,3000,true)])

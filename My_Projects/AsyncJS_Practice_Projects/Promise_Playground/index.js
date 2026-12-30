@@ -16,28 +16,29 @@ function getData(id, delay, shouldFail) {
 
 // Concurrent Promise Composition with async/await:
 
-// async function loadData() {
-//   try {
-//     const promise1 = getData(0, 2000, true);
-//     const promise2 = getData(1, 2500, false);
-//     const promise3 = getData(2, 3000, false);
-//     const promises = [promise1, promise2, promise3];
-//     const result = await Promise.all(promises);
-//     // const result = await Promise.allSettled(promises);
-//     // const result = await Promise.any(promises);
-//     // const result = await Promise.race(promises);
-//     console.log(result);
-//   } catch (err) {
-//     console.log(err.message);
-//   }
-// }
-// console.log("after");
-// loadData();
+async function loadData() {
+  try {
+    const result = await Promise.allSettled([
+      getData(0, 2000, true),
+      getData(1, 2500, false),
+      getData(2, 3000, false),
+    ]);
+    // const result = await Promise.allSettled(promises);
+    // const result = await Promise.any(promises);
+    // const result = await Promise.race(promises);
+    console.log(result);
+  } catch (err) {
+    console.log(err.message);
+  } finally {
+    console.log("after");
+  }
+}
+await loadData();
 
 // Concurrent Promise Composition with .then:
 
 // const promises = [
-//   getData(0, 2000, true),
+//   getData(0, 2000, false),
 //   getData(1, 2500, false),
 //   getData(2, 3000, false),
 // ];
@@ -57,26 +58,26 @@ function getData(id, delay, shouldFail) {
 
 // Sequential Promise Chaining with .then:
 
-getData(0, 2000, false)
-  .then((result) => {
-    console.log(result);
-    getData(1, 2500, false);
-    // return getData(1, 2500, false);
-  })
-  .then((result) => {
-    // throw new Error("wow")
-    console.log(result);
-    return getData(2, 3000, false);
-  })
-  .then((result) => {
-    console.log(result);
-  })
-  .catch((err) => {
-    console.log(err);
-  })
-  .finally(() => {
-    console.log("after");
-  });
+// getData(0, 2000, false)
+//   .then((result) => {
+//     console.log(result);
+//     // getData(1, 2500, false);
+//     return getData(1, 2500, false);
+//   })
+//   .then((result) => {
+//     // throw new Error("wow")
+//     console.log(result);
+//     return getData(2, 3000, false);
+//   })
+//   .then((result) => {
+//     console.log(result);
+//   })
+//   .catch((err) => {
+//     console.log(err);
+//   })
+//   .finally(() => {
+//     console.log("after");
+//   });
 
 // Sequential Promise Chaining with async/await method:
 
@@ -84,7 +85,7 @@ getData(0, 2000, false)
 //   try {
 //     const first = await getData(0, 2000, false);
 //     console.log(first);
-//     const second = await getData(1, 2500, true);
+//     const second = await getData(1, 2500, false);
 //     console.log(second);
 //     const third = await getData(2, 3000, false);
 //     console.log(third);
