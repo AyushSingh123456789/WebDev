@@ -1,3 +1,5 @@
+import { promiseAll } from "./promiseAll.js";
+
 console.log("before");
 function getData(id, delay, shouldFail) {
   return new Promise((resolve, reject) => {
@@ -33,7 +35,7 @@ async function loadData() {
     console.log("after");
   }
 }
-await loadData();
+// await loadData();
 
 // Concurrent Promise Composition with .then:
 
@@ -100,3 +102,19 @@ await loadData();
 
 // End note: With delay 0:
 //Delay 0 gives the same order as longer delays. Each timer callback logs 'inside' and resolves its promise. The .then handler then runs as a microtask, logs the result and starts the next call.
+
+async function testPromiseAll() {
+  try {
+    const result = await promiseAll([
+      getData(0, 2000, false),
+      getData(1, 2500, true),
+      getData(2, 3000, false),
+    ]);
+    console.log("resolved: ", result);
+  } catch (err) {
+    console.log("rejected: ", err.message);
+  } finally {
+    console.log("test done");
+  }
+}
+await testPromiseAll();
